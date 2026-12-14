@@ -101,6 +101,34 @@ async function setupOpenRouterKey(): Promise<boolean> {
   }
 }
 
+async function setupOrcaRouterKey(): Promise<boolean> {
+  console.log('');
+  showInfo('OrcaRouter provides OpenAI-compatible access to multiple AI models.');
+  console.log('');
+
+  const { apiKey } = await inquirer.prompt([{
+    type: 'password', name: 'apiKey', message: 'Enter your OrcaRouter API key:', mask: '*',
+    validate: (input: string) => input && input.length >= 10 ? true : 'Please enter a valid API key',
+  }]);
+
+  const spinner = ora('Testing API key...').start();
+  try {
+    const llm = new LLMBackbone({
+      provider: 'orcarouter', model: 'openai/gpt-4o-mini', apiKey,
+      baseUrl: 'https://api.orcarouter.ai/v1', maxTokens: 10, temperature: 0,
+    });
+    await llm.prompt('Hello', undefined, { maxTokens: 10 });
+    spinner.succeed('API key is valid!');
+    setApiKey('orcarouter', apiKey);
+    showSuccess('OrcaRouter API key saved successfully!');
+    return true;
+  } catch (error) {
+    spinner.fail('API key validation failed');
+    showError(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}
+
 async function setupVeniceKey(): Promise<boolean> {
   console.log('');
   showInfo('Venice AI is an OpenAI-compatible, privacy-focused provider (uncensored models).');
@@ -283,6 +311,7 @@ async function runSetup(): Promise<void> {
 
 You'll need an API key from one of these providers:
 • ${chalk.cyan('OpenRouter')} (recommended) - Access multiple models
+• ${chalk.cyan('OrcaRouter')} - OpenAI-compatible model routing
 • ${chalk.cyan('Anthropic')} - Direct Claude access
 • ${chalk.cyan('OpenAI')} - GPT models
 
@@ -295,13 +324,15 @@ The setup will guide you through:
 
   // Check existing configuration
   const hasOpenRouter = hasApiKey('openrouter');
+  const hasOrcaRouter = hasApiKey('orcarouter');
   const hasAnthropic = hasApiKey('anthropic');
   const hasOpenAI = hasApiKey('openai');
 
-  if (hasOpenRouter || hasAnthropic || hasOpenAI) {
+  if (hasOpenRouter || hasOrcaRouter || hasAnthropic || hasOpenAI) {
     console.log('');
     showInfo('Existing API keys detected:');
     if (hasOpenRouter) showSuccess('  OpenRouter: configured');
+    if (hasOrcaRouter) showSuccess('  OrcaRouter: configured');
     if (hasAnthropic) showSuccess('  Anthropic: configured');
     if (hasOpenAI) showSuccess('  OpenAI: configured');
     console.log('');
@@ -373,6 +404,10 @@ async function setupApiKeys(): Promise<void> {
           checked: !hasApiKey('openrouter'),
         },
         {
+          name: `OrcaRouter ${hasApiKey('orcarouter') ? chalk.green('(configured)') : ''}`,
+          value: 'orcarouter',
+        },
+        {
           name: `Venice ${hasApiKey('venice') ? chalk.green('(configured)') : ''}`,
           value: 'venice',
         },
@@ -390,6 +425,9 @@ async function setupApiKeys(): Promise<void> {
 
   for (const provider of providers) {
     switch (provider) {
+      case 'orcarouter':
+        await setupOrcaRouterKey();
+        break;
       case 'venice':
         await setupVeniceKey();
         break;
@@ -410,6 +448,7 @@ async function setupProvider(): Promise<void> {
   const configuredProviders = [];
 
   if (hasApiKey('openrouter')) configuredProviders.push({ name: 'OpenRouter', value: 'openrouter' });
+  if (hasApiKey('orcarouter')) configuredProviders.push({ name: 'OrcaRouter', value: 'orcarouter' });
   if (hasApiKey('venice')) configuredProviders.push({ name: 'Venice', value: 'venice' });
   if (hasApiKey('anthropic')) configuredProviders.push({ name: 'Anthropic', value: 'anthropic' });
   if (hasApiKey('openai')) configuredProviders.push({ name: 'OpenAI', value: 'openai' });
@@ -451,6 +490,7 @@ function viewConfiguration(): void {
   console.log('');
   console.log(chalk.cyan('  API Keys:'));
   console.log('    OpenRouter: ' + (hasApiKey('openrouter') ? chalk.green('configured') : chalk.red('not set')));
+  console.log('    OrcaRouter: ' + (hasApiKey('orcarouter') ? chalk.green('configured') : chalk.red('not set')));
   console.log('    Venice: ' + (hasApiKey('venice') ? chalk.green('configured') : chalk.red('not set')));
   console.log('    Anthropic: ' + (hasApiKey('anthropic') ? chalk.green('configured') : chalk.red('not set')));
   console.log('    OpenAI: ' + (hasApiKey('openai') ? chalk.green('configured') : chalk.red('not set')));

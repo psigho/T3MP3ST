@@ -346,6 +346,21 @@ class OpenRouterAdapter implements LLMProviderAdapter {
 // OpenRouter adapter and only differs in its default base URL (set via the `venice` config
 // block), its name, and the key-required error message. The optional HTTP-Referer/X-Title
 // headers the parent sends are harmless (Venice ignores unknown headers).
+class OrcaRouterAdapter extends OpenRouterAdapter {
+  name = 'orcarouter';
+
+  constructor(config: LLMConfig) {
+    super({ ...config, baseUrl: config.baseUrl || 'https://api.orcarouter.ai/v1' });
+  }
+
+  validateConfig(): { valid: boolean; error?: string } {
+    if (!this.config.apiKey) {
+      return { valid: false, error: 'OrcaRouter API key is required. Set ORCAROUTER_API_KEY.' };
+    }
+    return { valid: true };
+  }
+}
+
 class VeniceAdapter extends OpenRouterAdapter {
   name = 'venice';
 
@@ -1019,6 +1034,8 @@ export class LLMBackbone extends EventEmitter<LLMEvents> {
     switch (config.provider) {
       case 'openrouter':
         return new OpenRouterAdapter(config);
+      case 'orcarouter':
+        return new OrcaRouterAdapter(config);
       case 'venice':
         return new VeniceAdapter(config);
       case 'anthropic':
@@ -1287,6 +1304,12 @@ export function createOpenRouterBackbone(apiKey?: string, model?: string): LLMBa
   return new LLMBackbone(llmConfig);
 }
 
+export function createOrcaRouterBackbone(apiKey?: string, model?: string): LLMBackbone {
+  const llmConfig = config.getLLMConfig('orcarouter', model);
+  if (apiKey) llmConfig.apiKey = apiKey;
+  return new LLMBackbone(llmConfig);
+}
+
 export function createVeniceBackbone(apiKey?: string, model?: string): LLMBackbone {
   const llmConfig = config.getLLMConfig('venice', model);
   if (apiKey) llmConfig.apiKey = apiKey;
@@ -1322,11 +1345,14 @@ export function createLocalBackbone(model?: string, baseUrl?: string): LLMBackbo
  * Create the best available backbone based on configured API keys
  */
 export function createBestAvailableBackbone(): LLMBackbone {
-  // Priority: OpenRouter > Venice > Anthropic > OpenAI > Local > Mock
+  // Priority: OpenRouter > OrcaRouter > Venice > Anthropic > OpenAI > Local > Mock
   const providers = config.getConfiguredProviders();
 
   if (providers.includes('openrouter')) {
     return createOpenRouterBackbone();
+  }
+  if (providers.includes('orcarouter')) {
+    return createOrcaRouterBackbone();
   }
   if (providers.includes('venice')) {
     return createVeniceBackbone();
