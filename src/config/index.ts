@@ -19,6 +19,7 @@ export interface TempestSettings {
   // API Keys
   apiKeys: {
     openrouter?: string;
+    orcarouter?: string;
     venice?: string;
     anthropic?: string;
     openai?: string;
@@ -34,6 +35,11 @@ export interface TempestSettings {
     defaultModel: string;
     siteUrl?: string;
     siteName?: string;
+  };
+
+  orcarouter: {
+    baseUrl: string;
+    defaultModel: string;
   };
 
   // Venice AI — OpenAI-compatible, privacy-focused (same wire shape as OpenRouter)
@@ -97,6 +103,11 @@ const DEFAULT_SETTINGS: TempestSettings = {
     siteName: 'T3MP3ST',
   },
 
+  orcarouter: {
+    baseUrl: 'https://api.orcarouter.ai/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+  },
+
   venice: {
     baseUrl: 'https://api.venice.ai/api/v1',
     defaultModel: 'llama-3.3-70b',
@@ -152,6 +163,16 @@ export interface ModelInfo {
 }
 
 export const AVAILABLE_MODELS: Record<LLMProvider, ModelInfo[]> = {
+  orcarouter: [
+    {
+      id: 'openai/gpt-4o-mini',
+      name: 'GPT-4o mini (OrcaRouter)',
+      provider: 'OpenAI',
+      contextWindow: 128000,
+      maxOutput: 16384,
+      capabilities: ['reasoning', 'code', 'analysis', 'fast', 'tools'],
+    },
+  ],
   venice: [
     {
       id: 'llama-3.3-70b',
@@ -485,6 +506,7 @@ class ConfigManager {
     // Check environment variables for API keys
     const envKeys = {
       openrouter: process.env.OPENROUTER_API_KEY,
+      orcarouter: process.env.ORCAROUTER_API_KEY,
       venice: process.env.VENICE_API_KEY,
       anthropic: process.env.ANTHROPIC_API_KEY,
       openai: process.env.OPENAI_API_KEY,
@@ -495,7 +517,7 @@ class ConfigManager {
 
     for (const [provider, envKey] of Object.entries(envKeys)) {
       if (envKey && !currentKeys[provider as keyof typeof currentKeys]) {
-        this.setApiKey(provider as 'openrouter' | 'venice' | 'anthropic' | 'openai', envKey);
+        this.setApiKey(provider as 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai', envKey);
       }
     }
 
@@ -526,7 +548,7 @@ class ConfigManager {
   /**
    * Set an API key for a provider
    */
-  setApiKey(provider: 'openrouter' | 'venice' | 'anthropic' | 'openai', key: string): void {
+  setApiKey(provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai', key: string): void {
     const apiKeys = this.config.get('apiKeys');
     apiKeys[provider] = key;
     this.config.set('apiKeys', apiKeys);
@@ -535,10 +557,11 @@ class ConfigManager {
   /**
    * Get an API key for a provider
    */
-  getApiKey(provider: 'openrouter' | 'venice' | 'anthropic' | 'openai'): string | undefined {
+  getApiKey(provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai'): string | undefined {
     // First check environment variables (highest priority)
     const envVarMap = {
       openrouter: 'OPENROUTER_API_KEY',
+      orcarouter: 'ORCAROUTER_API_KEY',
       venice: 'VENICE_API_KEY',
       anthropic: 'ANTHROPIC_API_KEY',
       openai: 'OPENAI_API_KEY',
@@ -560,7 +583,7 @@ class ConfigManager {
   /**
    * Check if a provider has a valid API key configured
    */
-  hasApiKey(provider: 'openrouter' | 'venice' | 'anthropic' | 'openai'): boolean {
+  hasApiKey(provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai'): boolean {
     const key = this.getApiKey(provider);
     return !!key && key.length > 10;
   }
@@ -568,7 +591,7 @@ class ConfigManager {
   /**
    * Remove an API key
    */
-  removeApiKey(provider: 'openrouter' | 'venice' | 'anthropic' | 'openai'): void {
+  removeApiKey(provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai'): void {
     const apiKeys = this.config.get('apiKeys');
     delete apiKeys[provider];
     this.config.set('apiKeys', apiKeys);
@@ -581,6 +604,7 @@ class ConfigManager {
     const providers: LLMProvider[] = [];
 
     if (this.hasApiKey('openrouter')) providers.push('openrouter');
+    if (this.hasApiKey('orcarouter')) providers.push('orcarouter');
     if (this.hasApiKey('venice')) providers.push('venice');
     if (this.hasApiKey('anthropic')) providers.push('anthropic');
     if (this.hasApiKey('openai')) providers.push('openai');
@@ -609,6 +633,11 @@ class ConfigManager {
         apiKey = this.getApiKey('openrouter');
         baseUrl = this.config.get('openrouter').baseUrl;
         actualModel = model || this.config.get('openrouter').defaultModel;
+        break;
+      case 'orcarouter':
+        apiKey = this.getApiKey('orcarouter');
+        baseUrl = this.config.get('orcarouter').baseUrl;
+        actualModel = model || this.config.get('orcarouter').defaultModel;
         break;
       case 'venice':
         apiKey = this.getApiKey('venice');
@@ -656,7 +685,7 @@ class ConfigManager {
    * model failure that the model can't self-recover from — a refusal, an empty 200,
    * or a hard error that survives same-model retries (rate-limit, 5xx, timeout, dead
    * key, missing model, context blowout) — escalates across the OTHER configured
-   * providers in priority order (openrouter → venice → anthropic → openai), each with its own
+   * providers in priority order (openrouter → orcarouter → venice → anthropic → openai), each with its own
    * key/model. OFF by default (no surprise model-switching). On a refusal the real
    * authorization context is restated — honest escalation, no jailbreak prompts
    * (see LLMBackbone.chat).
@@ -665,7 +694,7 @@ class ConfigManager {
     const flag = (process.env.TEMPEST_MODEL_FALLBACK || '').trim().toLowerCase();
     if (!flag || ['0', 'false', 'off', 'no'].includes(flag)) return [];
     const chain: FallbackEntry[] = [];
-    const add = (p: 'openrouter' | 'venice' | 'anthropic' | 'openai') => {
+    const add = (p: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai') => {
       if (p === primary || !this.hasApiKey(p)) return;
       chain.push({
         provider: p,
@@ -675,6 +704,7 @@ class ConfigManager {
       });
     };
     add('openrouter');
+    add('orcarouter');
     add('venice');
     add('anthropic');
     add('openai');
@@ -691,6 +721,9 @@ class ConfigManager {
     switch (provider) {
       case 'openrouter':
         this.config.set('defaultModel', this.config.get('openrouter').defaultModel);
+        break;
+      case 'orcarouter':
+        this.config.set('defaultModel', this.config.get('orcarouter').defaultModel);
         break;
       case 'venice':
         this.config.set('defaultModel', this.config.get('venice').defaultModel);
@@ -714,6 +747,9 @@ class ConfigManager {
     switch (provider) {
       case 'openrouter':
         this.config.set('openrouter', { ...this.config.get('openrouter'), defaultModel: model });
+        break;
+      case 'orcarouter':
+        this.config.set('orcarouter', { ...this.config.get('orcarouter'), defaultModel: model });
         break;
       case 'venice':
         this.config.set('venice', { ...this.config.get('venice'), defaultModel: model });
@@ -775,6 +811,7 @@ class ConfigManager {
 # OpenRouter API Key (recommended - access to multiple models)
 # Get your key at: https://openrouter.ai/keys
 OPENROUTER_API_KEY=
+ORCAROUTER_API_KEY=
 
 # Anthropic API Key (direct Claude access)
 # Get your key at: https://console.anthropic.com/
@@ -795,8 +832,8 @@ OPENAI_API_KEY=
 export const config = new ConfigManager();
 
 // Helper functions for quick access
-export const getApiKey = (provider: 'openrouter' | 'venice' | 'anthropic' | 'openai') => config.getApiKey(provider);
-export const setApiKey = (provider: 'openrouter' | 'venice' | 'anthropic' | 'openai', key: string) => config.setApiKey(provider, key);
-export const hasApiKey = (provider: 'openrouter' | 'venice' | 'anthropic' | 'openai') => config.hasApiKey(provider);
+export const getApiKey = (provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai') => config.getApiKey(provider);
+export const setApiKey = (provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai', key: string) => config.setApiKey(provider, key);
+export const hasApiKey = (provider: 'openrouter' | 'orcarouter' | 'venice' | 'anthropic' | 'openai') => config.hasApiKey(provider);
 export const getLLMConfig = (provider?: LLMProvider, model?: string) => config.getLLMConfig(provider, model);
 export const getConfiguredProviders = () => config.getConfiguredProviders();
