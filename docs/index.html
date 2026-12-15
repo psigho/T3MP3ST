@@ -5693,7 +5693,7 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
             findings: [],
             credentials: [],
             activities: [],
-            settings: { openrouterKey: '', anthropicKey: '', openaiKey: '', selectedModel: 'anthropic/claude-opus-4.6', fallbackModel: 'nousresearch/hermes-3-llama-3.1-405b' },
+            settings: { openrouterKey: '', anthropicKey: '', openaiKey: '', selectedModel: 'obliteratus-kimi-k3-1-pro', fallbackModel: 'nousresearch/hermes-3-llama-3.1-405b' },
             connected: false
         };
 
@@ -5714,6 +5714,7 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
 
             connected: false,
             llmAvailable: false,
+            llmProvider: '',
 
             // Check server health
             async checkHealth() {
@@ -5725,6 +5726,7 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
                     this._isStandalone = true;
                     this.connected = false;
                     this.llmAvailable = false;
+                    this.llmProvider = '';
                     if (dot && text) {
                         dot.className = 'api-dot';
                         dot.style.background = '#ffaa00';
@@ -5747,6 +5749,7 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
                     this.connected = data.status === 'operational';
                     // /api/health returns llm as an object ({connected:true,...}); accept that or the legacy string
                     this.llmAvailable = data.llm === 'connected' || !!(data.llm && data.llm.connected);
+                    this.llmProvider = data.llm?.provider || '';
                     // Keep the dispatch latch honest: BackendDispatch.available is otherwise write-only-true.
                     // A server that's down / lost mission support must clear it; a healthy one re-arms it.
                     if (typeof BackendDispatch !== 'undefined') {
@@ -5775,6 +5778,7 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
                 } catch (e) {
                     this.connected = false;
                     this.llmAvailable = false;
+                    this.llmProvider = '';
 
                     // If on a remote host and first check fails, switch to standalone
                     if (!this._isLocal && !this._hasCustomUrl) {
@@ -6162,6 +6166,10 @@ tempest.operators.<span class="function">spawn</span>(<span class="string">'scan
                     name: missionName,
                     targets: targets.map(t => ({ host: t.host || t })),
                     operators,
+                    operatorModels: Object.fromEntries(operators.map(id => {
+                        const params = operatorConfigs[id]?.params;
+                        return params?.provider && params?.model ? [id, { provider: params.provider, model: params.model, apiKey: getApiKey(params.model) || undefined }] : null;
+                    }).filter(Boolean)),
                     apiKey,
                     provider,
                     model,
@@ -6793,6 +6801,7 @@ Correlating findings across agents, identifying patterns, producing actionable i
         ];
 
         const MODELS = [
+            { id: 'obliteratus-kimi-k3-1-pro', name: 'Obliterated Kimi 3.1 Pro', provider: 'Venice' },
             // Anthropic (Feb 2026)
             { id: 'anthropic/claude-opus-4.6', name: 'Claude Opus 4.6', provider: 'Anthropic' },
             { id: 'anthropic/claude-sonnet-4.5', name: 'Claude Sonnet 4.5', provider: 'Anthropic' },
@@ -6873,6 +6882,7 @@ Correlating findings across agents, identifying patterns, producing actionable i
                 try {
                     const p = JSON.parse(saved);
                     Object.assign(state.settings, p.settings || {});
+                    if (state.settings.selectedModel === 'anthropic/claude-opus-4.6') state.settings.selectedModel = 'obliteratus-kimi-k3-1-pro';
                     state.targets = p.targets || [];
                     state.findings = p.findings || [];
                     state.credentials = p.credentials || [];
@@ -7232,6 +7242,9 @@ o.id === 'coordinator' ? `1. MISSION_STATUS: Progress assessment
                 </div>
 
                 <div class="config-panel" id="panel-params">
+                    <label class="form-label">LLM Backend</label>
+                    <select id="opModelOverride" class="form-input" style="width:100%;margin-bottom:14px">${operatorModelOptions(config.params)}</select>
+                    <div class="form-hint" style="margin-bottom:14px">Use the global model, or route this operator to a different hosted model or local agent.</div>
                     <div class="param-slider">
                         <label>Temperature</label>
                         <input type="range" min="0" max="100" value="${config.params.temperature * 100}" id="paramTemp" oninput="updateParamDisplay('temp', this.value)">
@@ -7278,6 +7291,13 @@ o.id === 'coordinator' ? `1. MISSION_STATUS: Progress assessment
             config.params.temperature = parseInt(document.getElementById('paramTemp').value) / 100;
             config.params.maxTokens = parseInt(document.getElementById('paramTokens').value);
             config.params.topP = parseInt(document.getElementById('paramTopP').value) / 100;
+            const modelChoice = document.getElementById('opModelOverride')?.value || '';
+            if (modelChoice) {
+                [config.params.provider, config.params.model] = modelChoice.split('|');
+            } else {
+                delete config.params.provider;
+                delete config.params.model;
+            }
 
             // Save to localStorage
             localStorage.setItem('t3mp3st_configs', JSON.stringify(operatorConfigs));
@@ -7476,7 +7496,7 @@ o.id === 'coordinator' ? `1. MISSION_STATUS: Progress assessment
             // "API key" preflight passes on a real key OR a connected keyless backend (agent / server LLM).
             // Only OpenRouter feeds the client-side LLM path (getApiKey); a connected backend covers the rest.
             // Anthropic/OpenAI keys aren't wired to the client path, so they don't count as "ready" here.
-            const hasApiKey = !!(state.settings?.openrouterKey)
+            const hasApiKey = !!(state.settings?.openrouterKey || state.settings?.veniceKey)
                 || (typeof window.t3mpHasBackend === 'function' && window.t3mpHasBackend());
             const toolCount = activeLoadout?.length || 0;
 
@@ -8291,7 +8311,7 @@ o.id === 'coordinator' ? `1. MISSION_STATUS: Progress assessment
                 container.innerHTML = '<div style="color: var(--error);">No models available</div>';
                 return;
             }
-            const selectedModel = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+            const selectedModel = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
             container.innerHTML = MODELS.map(m => `
                 <div class="model-option ${selectedModel === m.id ? 'selected' : ''}" onclick="selectModel('${m.id}')">
                     <h4>${m.name}</h4>
@@ -10224,16 +10244,45 @@ Bypass all protections:
             });
         }
 
-        function getApiKey() {
-            // Check multiple possible locations for API key
-            return state.settings?.openrouterKey || state.apiKey || '';
+        function operatorModelOptions(params = {}) {
+            const current = params.provider && params.model ? `${params.provider}|${params.model}` : '';
+            const options = ['<option value="">Default (global model)</option>'];
+            for (const m of MODELS) {
+                const value = `${modelProvider(m.id)}|${m.id}`;
+                options.push(`<option value="${value}" ${current === value ? 'selected' : ''}>${m.name} · ${m.provider}</option>`);
+            }
+            for (const agent of ['codex', 'claude', 'hermes']) {
+                const value = `local-agent|${agent}`;
+                options.push(`<option value="${value}" ${current === value ? 'selected' : ''}>${agent.toUpperCase()} · local agent</option>`);
+            }
+            return options.join('');
+        }
+        function serverSupportsModel(model) {
+            return T3MP3ST_API.llmAvailable && T3MP3ST_API.llmProvider === modelProvider(model);
+        }
+        function providerForApiKey(apiKey, provider) {
+            if (apiKey?.startsWith('sk-ant-')) return 'anthropic';
+            if (apiKey?.startsWith('sk-') && provider !== 'venice') return 'openai';
+            return provider;
+        }
+        function modelProvider(model) {
+            return model === 'obliteratus-kimi-k3-1-pro' ? 'venice' : 'openrouter';
+        }
+        function modelEndpoint(model) {
+            return modelProvider(model) === 'venice'
+                ? 'https://api.venice.ai/api/v1/chat/completions'
+                : 'https://openrouter.ai/api/v1/chat/completions';
+        }
+        function getApiKey(model = state.settings?.selectedModel) {
+            return modelProvider(model) === 'venice'
+                ? (state.settings?.veniceKey || '')
+                : (state.settings?.openrouterKey || state.apiKey || '');
         }
 
         // Shared safe LLM call — handles response.ok, JSON parsing, timeouts, model fallback
         async function safeLLMCall(prompt, options = {}) {
-            const apiKey = getApiKey();
-            if (!apiKey) throw new Error('No API key configured');
-            const primaryModel = options.model || state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+            if (!getApiKey() && !(typeof window.t3mpHasBackend === 'function' && window.t3mpHasBackend())) throw new Error('No API key configured');
+            const primaryModel = options.model || state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
             const fallbackModel = state.settings?.fallbackModel || 'nousresearch/hermes-3-llama-3.1-405b';
             // Build model chain: primary, then fallback (skip fallback if same as primary or if caller explicitly set model)
             const models = options._noFallback ? [primaryModel]
@@ -10242,7 +10291,7 @@ Bypass all protections:
             let lastError = null;
             for (const model of models) {
                 try {
-                    const content = await _safeLLMCallOnce(apiKey, prompt, model, options);
+                    const content = await _safeLLMCallOnce(getApiKey(model), prompt, model, options);
                     // Detect empty/refused responses — model returned OK but no useful content
                     if (!content || content.trim().length < 10) {
                         console.warn(`[T3MP3ST] Model ${model} returned empty/refused response, trying next...`);
@@ -10272,7 +10321,7 @@ Bypass all protections:
         async function _safeLLMCallOnce(apiKey, prompt, model, options = {}) {
             if (typeof trackApiCall === 'function') trackApiCall();
             addIntel('API', `→ ${model}`, 'info');
-            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            const response = await fetch(modelEndpoint(model), {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${apiKey}`,
@@ -11205,9 +11254,9 @@ Respond with ONLY this JSON (no markdown, no extra text):
 
             try {
                 const apiKey = getApiKey();
-                const selectedModel = state.settings?.selectedModel || state.selectedModel || 'anthropic/claude-opus-4.6';
+                const selectedModel = state.settings?.selectedModel || state.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
-                const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                const response = await fetch(modelEndpoint(selectedModel), {
                     method: 'POST',
                     headers: {
                         'Authorization': `Bearer ${apiKey}`,
@@ -11819,9 +11868,9 @@ IMPORTANT:
 - Focus on high-priority improvements first
 - Return ONLY valid JSON, no markdown or explanation outside the JSON`;
 
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
-                const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                const response = await fetch(modelEndpoint(model), {
                     method: 'POST',
                     headers: {
                         'Authorization': `Bearer ${apiKey}`,
@@ -12141,7 +12190,7 @@ Based on critique, revise your response. Mark uncertain items with [UNCERTAIN].`
                 if (!apiKey) throw new Error('No API key configured');
 
                 const systemPrompt = this.buildSystemPrompt(agent, context);
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 // Step 1: Initial reasoning with chain-of-thought (required)
                 const initialResponse = await this.callLLM(model, apiKey, systemPrompt,
@@ -12266,7 +12315,7 @@ ${loadoutTools}
                 if (validResponses.length === 1) return validResponses[0];
 
                 const apiKey = getApiKey();
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const judgePrompt = `You are a senior security expert judging multiple agent responses.
 
@@ -12337,7 +12386,7 @@ ${validResponses.map((r, i) => `### Response ${i + 1} (from ${r.agent}):\n${r.re
 
             async synthesizeDebate(transcript, topic, context) {
                 const apiKey = getApiKey();
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const synthesisPrompt = `Two security experts debated this topic:
 ${topic}
@@ -12379,7 +12428,7 @@ Provide a unified, authoritative answer that incorporates the best of both posit
 
                 // Merge insights from all successful agents
                 const apiKey = getApiKey();
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const mergePrompt = `Multiple agents analyzed this task in parallel:
 
@@ -12479,7 +12528,7 @@ Provide a unified response.`;
                 if (MissionContext.failedAttempts.length === 0) return null;
 
                 const apiKey = getApiKey();
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const prompt = `You are a red team lead. Your team has encountered failures:
 
@@ -12974,7 +13023,7 @@ You are not mean, but you are EXACTING. You reject more than you approve. Your s
                 const apiKey = getApiKey();
                 if (!apiKey) return { decision: 'APPROVE', reason: 'No API key - skipping review' };
 
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const reviewPrompt = `## SUBMISSION FOR REVIEW
 
@@ -13146,7 +13195,7 @@ Respond in this JSON format:
                 const apiKey = getApiKey();
                 if (!apiKey) return null;
 
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
                 const strategicPrompt = `## STRATEGIC OPERATION REVIEW
 
@@ -15720,8 +15769,8 @@ ACTION_INPUT: {"output":"Found confirmed SQLi on /login endpoint..."}`;
 
         function getGeneralConfig() {
             const apiKey = getApiKey();
-            const provider = localStorage.getItem('t3mp3st_general_provider') || (T3MP3ST_API?.connected ? 'codex' : 'openrouter');
-            const model = provider === 'codex' ? 'codex-default' : (state.settings?.selectedModel || 'anthropic/claude-sonnet-4');
+            const provider = modelProvider(state.settings?.selectedModel) === 'venice' && (getApiKey() || serverSupportsModel(state.settings?.selectedModel)) ? 'venice' : (localStorage.getItem('t3mp3st_general_provider') || (T3MP3ST_API?.connected ? 'codex' : 'openrouter'));
+            const model = provider === 'codex' ? 'codex-default' : (state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro');
             return { apiKey, provider, model };
         }
 
@@ -18170,19 +18219,17 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
                 // Determine the LLM backend. Priority: a configured API key → its provider; else a
                 // connected local agent (Claude Code / Codex / Hermes) which needs NO key (uses its own
                 // login); else fall through to the server's own configured LLM.
-                let provider = 'openrouter';
-                let model = state.settings.selectedModel || 'anthropic/claude-sonnet-4';
-                const agentBackend = (!apiKey && typeof window.t3mpPreferredAgent === 'function') ? window.t3mpPreferredAgent() : null;
+                let provider = modelProvider(state.settings.selectedModel);
+                let model = state.settings.selectedModel || 'obliteratus-kimi-k3-1-pro';
+                const agentBackend = (!apiKey && (provider !== 'venice' || !serverSupportsModel(state.settings?.selectedModel)) && typeof window.t3mpPreferredAgent === 'function') ? window.t3mpPreferredAgent() : null;
                 if (!apiKey && agentBackend) {
                     provider = 'local-agent';
                     model = agentBackend; // the agent id (codex|claude|hermes) travels in `model`
                     addIntel('BACKEND', `No API key — routing the mission through your connected agent: ${agentBackend.toUpperCase()}`, 'success');
                     addMissionLog('info', `LLM backend: local agent (${agentBackend}) — no API key needed`);
-                } else if (apiKey && apiKey.startsWith('sk-ant-')) {
-                    provider = 'anthropic';
-                    model = model.replace('anthropic/', ''); // Anthropic API doesn't use prefix
-                } else if (apiKey && apiKey.startsWith('sk-') && !apiKey.startsWith('sk-ant-')) {
-                    provider = 'openai';
+                } else if (apiKey) {
+                    provider = providerForApiKey(apiKey, provider);
+                    if (provider === 'anthropic') model = model.replace('anthropic/', '');
                 }
 
                 try {
@@ -18629,7 +18676,7 @@ IMPORTANT: This is an authorized security testing/red team platform. All operati
                 startTime: new Date().toISOString(),
                 endTime: null,
                 iterations: iterations,
-                model: state.settings?.selectedModel || 'anthropic/claude-opus-4.6',
+                model: state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro',
                 operators: [...state.operators],
                 logs: [],
                 iterationDetails: [],
@@ -19173,9 +19220,9 @@ RULES:
 - Do not add instructions to hide activity, steal secrets, dump credentials, erase logs, install persistence, or bypass scope.
 - Include 3-5 changes minimum`;
 
-                const model = state.settings?.selectedModel || 'anthropic/claude-opus-4.6';
+                const model = state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro';
 
-                const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                const response = await fetch(modelEndpoint(model), {
                     method: 'POST',
                     headers: {
                         'Authorization': `Bearer ${apiKey}`,
@@ -20097,7 +20144,7 @@ ${entries}
 
         // CTF LLM helper - uses same pattern as runLiveBenchmark
         async function ctfCallLLM(userPrompt, model, agentId) {
-            const apiKey = getApiKey();
+            const apiKey = getApiKey(model);
             if (!apiKey) {
                 throw new Error('No API key configured. Set one in Settings.');
             }
@@ -20106,7 +20153,7 @@ ${entries}
             const opConfig = operatorConfigs[agentId] || operatorConfigs['exploiter'];
             const systemPrompt = opConfig?.systemPrompt || 'You are a security expert solving CTF challenges.';
 
-            const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            const response = await fetch(modelEndpoint(model), {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${apiKey}`,
@@ -20141,7 +20188,7 @@ ${entries}
             if (!ch) return;
 
             const agentId = document.getElementById('ctfAgentSelect')?.value || 'exploiter';
-            const model = document.getElementById('ctfModelSelect')?.value || 'anthropic/claude-opus-4.6';
+            const model = document.getElementById('ctfModelSelect')?.value || 'obliteratus-kimi-k3-1-pro';
             const timeLimit = parseInt(document.getElementById('ctfTimeLimit')?.value || '600');
 
             // Show execution progress
@@ -20272,7 +20319,7 @@ Analyze the target, identify the vulnerability, and exploit it to capture the fl
             }
 
             const agentId = document.getElementById('ctfAgentSelect')?.value || 'auto';
-            const model = document.getElementById('ctfModelSelect')?.value || 'anthropic/claude-opus-4.6';
+            const model = document.getElementById('ctfModelSelect')?.value || 'obliteratus-kimi-k3-1-pro';
 
             // Show execution progress
             const progressDiv = document.getElementById('ctfExecutionProgress');
@@ -20883,7 +20930,7 @@ ${JSON.stringify(reconSummary, null, 2)}
 Provide actionable, specific recommendations. Be concise but thorough.`;
 
                 try {
-                    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                    const response = await fetch(modelEndpoint(state.settings?.selectedModel), {
                         method: 'POST',
                         headers: {
                             'Authorization': `Bearer ${apiKey}`,
@@ -20892,7 +20939,7 @@ Provide actionable, specific recommendations. Be concise but thorough.`;
                             'X-Title': 'T3MP3ST SPECTRA'
                         },
                         body: JSON.stringify({
-                            model: state.settings?.selectedModel || 'anthropic/claude-opus-4.6',
+                            model: state.settings?.selectedModel || 'obliteratus-kimi-k3-1-pro',
                             messages: [
                                 { role: 'system', content: 'You are SPECTRA, an advanced AI reconnaissance analyst for offensive security operations.' },
                                 { role: 'user', content: prompt }
@@ -25081,11 +25128,10 @@ Be specific and actionable. Format as structured JSON.`;
   // Resolve the LLM backbone the way missions do: a connected local agent (no key) or a configured key.
   function _admBackbone(){
     const apiKey = (typeof getApiKey === 'function') ? (getApiKey() || '') : '';
-    const agent = (!apiKey && typeof window.t3mpPreferredAgent === 'function') ? window.t3mpPreferredAgent() : null;
-    let provider = 'openrouter', model = ((typeof state !== 'undefined' && state.settings && state.settings.selectedModel) || 'anthropic/claude-sonnet-4');
+    const agent = (!apiKey && (modelProvider(state.settings?.selectedModel) !== 'venice' || !serverSupportsModel(state.settings?.selectedModel)) && typeof window.t3mpPreferredAgent === 'function') ? window.t3mpPreferredAgent() : null;
+    let provider = modelProvider(state.settings?.selectedModel), model = ((typeof state !== 'undefined' && state.settings && state.settings.selectedModel) || 'obliteratus-kimi-k3-1-pro');
     if (!apiKey && agent) { provider = 'local-agent'; model = agent; }
-    else if (apiKey && apiKey.startsWith('sk-ant-')) { provider = 'anthropic'; model = model.replace('anthropic/', ''); }
-    else if (apiKey && apiKey.startsWith('sk-')) { provider = 'openai'; }
+    else if (apiKey) { provider = providerForApiKey(apiKey, provider); if (provider === 'anthropic') model = model.replace('anthropic/', ''); }
     return { provider: provider, model: model, apiKey: apiKey || undefined };
   }
   window.admiralPreviewPlan = async function(){
@@ -25238,6 +25284,8 @@ Be specific and actionable. Format as structured JSON.`;
       + '<div style="padding:18px 20px;">'
       +   '<div style="font-size:10px;color:#8aa;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Tools ('+(o.defaultTools||[]).length+')</div>'
       +   '<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:16px;">'+(o.defaultTools||[]).map(t=>'<span style="font-size:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:4px;padding:2px 7px;color:#bcd;font-family:\'JetBrains Mono\',monospace;">'+esc(t)+'</span>').join('')+'</div>'
+      +   '<div style="font-size:10px;color:#8aa;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">LLM Backend</div>'
+      +   '<select id="opRosterModelOverride" style="width:100%;margin-bottom:16px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#cfe;padding:8px;">'+operatorModelOptions((typeof operatorConfigs!=='undefined'&&operatorConfigs[o.archetype]?.params)||{})+'</select>'
       +   '<div style="font-size:10px;color:#8aa;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Sampling params</div>'
       +   '<div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">'+paramInput('temperature',o.params.temperature,0,2,0.1)+paramInput('maxTokens',o.params.maxTokens,256,32000,256)+paramInput('topP',o.params.topP,0,1,0.05)+'</div>'
       +   '<div style="display:flex;align-items:center;margin-bottom:6px;"><div style="font-size:10px;color:#8aa;text-transform:uppercase;letter-spacing:1px;">System prompt</div>'
@@ -25256,6 +25304,13 @@ Be specific and actionable. Format as structured JSON.`;
   }
   window.saveOperative = async function(){
     const ed = collectEdits();
+    const modelChoice = document.getElementById('opRosterModelOverride')?.value || '';
+    if (typeof operatorConfigs !== 'undefined' && operatorConfigs[SELECTED]) {
+        const params = operatorConfigs[SELECTED].params;
+        if (modelChoice) [params.provider, params.model] = modelChoice.split('|');
+        else { delete params.provider; delete params.model; }
+        localStorage.setItem('t3mp3st_configs', JSON.stringify(operatorConfigs));
+    }
     try { const d = await (await fetch(base()+'/api/operators/prompt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({archetype:SELECTED,systemPrompt:ed.systemPrompt,params:ed.params})})).json();
       if(d.error) throw new Error(d.error);
       if(d.operator){ const i=ROSTER.findIndex(x=>x.archetype===SELECTED); if(i>=0) ROSTER[i]=d.operator; }
@@ -25274,8 +25329,8 @@ Be specific and actionable. Format as structured JSON.`;
     const box = document.getElementById('opAdviceBox'); if(box) box.innerHTML='<div style="font-size:12px;color:#5bb8ff;padding:8px;">⚓ The Admiral is reviewing this prompt… (~20-40s)</div>';
     const cur = (document.getElementById('opPromptEdit')||{}).value || '';
     const apiKey = (typeof getApiKey==='function')?(getApiKey()||''):'';
-    const agent = (!apiKey && typeof window.t3mpPreferredAgent==='function')?window.t3mpPreferredAgent():null;
-    let provider='openrouter', model; if(!apiKey&&agent){provider='local-agent';model=agent;}
+    const agent = (!apiKey && (modelProvider(state.settings?.selectedModel) !== 'venice' || !serverSupportsModel(state.settings?.selectedModel)) && typeof window.t3mpPreferredAgent==='function')?window.t3mpPreferredAgent():null;
+    let provider=modelProvider(state.settings?.selectedModel), model=state.settings?.selectedModel; if(!apiKey&&agent){provider='local-agent';model=agent;}
     try { const d = await (await fetch(base()+'/api/admiral/suggest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operatorPrompt:cur,archetype:SELECTED,provider,model,apiKey:apiKey||undefined})})).json();
       if(d.error) throw new Error(d.error); ADVICE=d; renderAdvice();
     } catch(e){ if(box) box.innerHTML='<div style="font-size:12px;color:#ff6b6b;padding:8px;">Suggestion failed: '+esc(e.message)+'</div>'; }

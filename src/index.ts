@@ -1123,15 +1123,17 @@ export class TempestCommand extends EventEmitter<CommandEvents> {
    */
   public spawnOperator(
     callsign: string,
-    archetype: OperatorArchetype
+    archetype: OperatorArchetype,
+    llm: LLMBackbone = this.llm
   ): OperatorAgent {
     const operator = this.cell.spawnOperator(callsign, archetype);
+    operator.setLLM(llm);
     this.setupOperatorEvents(operator);
 
     // Attach the agent loop scoped to this archetype's SPECIALIZED role toolkit (defaultTools =
     // the curated per-operator tool allowlist). toolCategories stays as a coarse fallback.
     const profile = ARCHETYPE_PROFILES[archetype];
-    const agentLoop = new AgentLoop(this.llm, this.arsenal, {
+    const agentLoop = new AgentLoop(llm, this.arsenal, {
       maxIterations: 15,
       maxTokens: 50000,
       toolCategories: profile.toolCategories,

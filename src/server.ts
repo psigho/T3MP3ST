@@ -28,7 +28,7 @@ import { AGENT_PROMPT_PACKS, FOREFRONT_PRESSURE_LANES, OPERATOR_RUNBOOKS, RESOUR
 import { AI_REDTEAM_PLAYBOOK, AI_REDTEAM_TECHNIQUE_IDS, aiRedTeamBriefing } from './resources/ai-redteam-playbook.js';
 import { OPERATOR_SYSTEM_PROMPTS, PLINIAN_OPERATOR_DOCTRINE, THE_FIXER_SYSTEM_PROMPT } from './prompts/index.js';
 import { createTargetFromUrl, createTargetFromIP } from './target/index.js';
-import type { OperatorArchetype } from './types/index.js';
+import type { LLMProvider, OperatorArchetype } from './types/index.js';
 import { listOperatorPrompts, setOperatorOverride, resetOperatorOverride, type OperatorOverride } from './operators/index.js';
 import { ingestRepoToSourceContext, runWhiteboxAnalysis, resolveContainedRepoPath, RepoPathError } from './recon/whitebox.js';
 import { redactCredential } from './evidence/index.js';
@@ -5912,6 +5912,7 @@ app.post('/api/mission/start', async (req: Request, res: Response): Promise<void
     name = 'Operation ' + Date.now(),
     targets = [],
     operators = [],
+    operatorModels = {},
     apiKey,
     provider = 'openrouter',
     model = 'anthropic/claude-sonnet-4',
@@ -5927,7 +5928,8 @@ app.post('/api/mission/start', async (req: Request, res: Response): Promise<void
   // SECURITY NOTE: apiKey is read from the request body (Authorization header is
   // preferred). Kept body-accepted for the same-origin UI; only reachable from
   // the local operator (loopback bind + origin guard). Header move is out of scope.
-  const effectiveKey = apiKey || config.getLLMConfig().apiKey;
+  const configuredProviderKey = providerNeedsApiKey(provider) ? config.getLLMConfig(provider as LLMProvider, model).apiKey : undefined;
+  const effectiveKey = apiKey || configuredProviderKey;
   if (providerNeedsApiKey(provider) && !effectiveKey) {
     res.status(400).json({ error: 'API key required — pass apiKey, configure one on the server, or connect a local agent (Claude Code / Codex / Hermes)' });
     return;
@@ -5985,7 +5987,15 @@ app.post('/api/mission/start', async (req: Request, res: Response): Promise<void
       if (validArchetypes.includes(archetype)) {
         const callsign = archetype.charAt(0).toUpperCase() + archetype.slice(1) + '-1';
         try {
-          const op = cmd.spawnOperator(callsign, archetype);
+          const modelOverride = operatorModels?.[archetype];
+          const operatorLLM = modelOverride?.provider && modelOverride?.model
+            ? new LLMBackbone(resolveGeneralLLMConfig(
+                modelOverride.provider,
+                modelOverride.model,
+                modelOverride.apiKey || (modelOverride.provider === provider ? apiKey : undefined),
+              ))
+            : undefined;
+          const op = cmd.spawnOperator(callsign, archetype, operatorLLM);
           spawnedOps.push({ id: op.id, callsign: op.callsign, archetype });
         } catch (e: any) {
           // Duplicate callsign — skip
